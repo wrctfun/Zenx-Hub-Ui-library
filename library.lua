@@ -368,7 +368,22 @@ local function HashStr(s)
         return string.format("%08x", h)
 end
 
-local function ResolveLogoUrl(url, cb)
+local function TryWorkspaceAsset(relPath)
+        local getAsset = getcustomasset or getsynasset
+        if type(getAsset) ~= "function" then return nil end
+        local clean = tostring(relPath):gsub("\\", "/"):gsub("^workspace/", "")
+        if LogoAssetCache["ws:" .. clean] then return LogoAssetCache["ws:" .. clean] end
+        local exists = (type(isfile) == "function" and pcall(isfile, clean) and isfile(clean))
+        if not exists then return nil end
+        local ok, asset = pcall(getAsset, clean)
+        if ok and type(asset) == "string" and asset ~= "" then
+                LogoAssetCache["ws:" .. clean] = asset
+                return asset
+        end
+        return nil
+end
+
+local function ResolveLogoUrl(url, savePath, cb)
         if LogoAssetCache[url] then cb(LogoAssetCache[url]) return end
         local getAsset = getcustomasset or getsynasset
         if type(getAsset) ~= "function" or type(writefile) ~= "function" then cb(nil) return end
@@ -376,8 +391,8 @@ local function ResolveLogoUrl(url, cb)
                 local folder = (Lib.ConfigFolder and Lib.ConfigFolder ~= "" and Lib.ConfigFolder) or "Aether"
                 pcall(function() if makefolder and (not isfolder or not isfolder(folder)) then makefolder(folder) end end)
                 local ext = url:match("%.(%w+)%??[^/]*$") or "png"
-                local path = folder .. "/logo_" .. HashStr(url) .. "." .. ext
-                local okFile = (type(isfile) == "function" and isfile(path))
+                local path = savePath or (folder .. "/logo_" .. HashStr(url) .. "." .. ext)
+                local okFile = (type(isfile) == "function" and pcall(isfile, path) and isfile(path))
                 if not okFile then
                         local ok, body = pcall(function() return game:HttpGet(url) end)
                         if not ok or type(body) ~= "string" or #body < 16 then
@@ -411,11 +426,16 @@ local function MakeLogo(src, size, corner, props, fallbackIcon, fallbackText)
                 return Lib.Icon(fallbackIcon, size, "Accent", props, fallbackText)
         end
         local s = tostring(src)
+        local folder = (Lib.ConfigFolder and Lib.ConfigFolder ~= "" and Lib.ConfigFolder) or "Aether"
         local direct = nil
         if type(src) == "number" or s:match("^%d+$") then
                 direct = "rbxassetid://" .. s
         elseif s:find("^rbxassetid://") or s:find("^rbxthumb://") then
                 direct = s
+        elseif not s:find("^https?://") then
+                direct = TryWorkspaceAsset(s) or TryWorkspaceAsset(folder .. "/" .. s)
+        elseif s == Lib.DefaultLogoUrl then
+                direct = TryWorkspaceAsset(folder .. "/logo.png") or TryWorkspaceAsset("logo.png")
         end
         local img = New("ImageLabel", Merge({
                 Size = UDim2.fromOffset(size, size),
@@ -425,14 +445,17 @@ local function MakeLogo(src, size, corner, props, fallbackIcon, fallbackText)
                 Image = direct or "",
         }, props))
         if corner and corner > 0 then Corner(img, corner) end
-        if not direct and (s:find("^https?://")) then
+        if not direct then
                 local fb = Lib.Icon(fallbackIcon, math.min(size, 20), "Accent", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Parent = img }, fallbackText)
-                ResolveLogoUrl(s, function(asset)
-                        if asset and img and img.Parent then
-                                img.Image = asset
-                                if fb and fb.Parent then fb:Destroy() end
-                        end
-                end)
+                if s:find("^https?://") then
+                        local savePath = (s == Lib.DefaultLogoUrl) and (folder .. "/logo.png") or nil
+                        ResolveLogoUrl(s, savePath, function(asset)
+                                if asset and img and img.Parent then
+                                        img.Image = asset
+                                        if fb and fb.Parent then fb:Destroy() end
+                                end
+                        end)
+                end
         end
         return img
 end
