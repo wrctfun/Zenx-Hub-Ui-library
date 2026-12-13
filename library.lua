@@ -37,6 +37,7 @@ local Lib = {
         },
         CustomIcons = {},
         DefaultChatUrl = nil,
+        DefaultLogoUrl = "https://raw.githubusercontent.com/wrctfun/Zenx-Hub-Ui-library/main/logo.png",
         PtrShift = Vector2.zero,
         StartTime = os.clock(),
 }
@@ -356,6 +357,82 @@ function Lib.Icon(name, size, key, props, fallback)
         else
                 New("TextLabel", { Text = fallback or "•", Font = Lib.FontBold, TextSize = math.max(size - 2, 8),
                         Size = UDim2.fromScale(1, 1), Theme = { TextColor3 = key or "SubText" }, Parent = img })
+        end
+        return img
+end
+
+local LogoAssetCache = {}
+local function HashStr(s)
+        local h = 5381
+        for i = 1, #s do h = (h * 33 + s:byte(i)) % 4294967296 end
+        return string.format("%08x", h)
+end
+
+local function ResolveLogoUrl(url, cb)
+        if LogoAssetCache[url] then cb(LogoAssetCache[url]) return end
+        local getAsset = getcustomasset or getsynasset
+        if type(getAsset) ~= "function" or type(writefile) ~= "function" then cb(nil) return end
+        task.spawn(function()
+                local folder = (Lib.ConfigFolder and Lib.ConfigFolder ~= "" and Lib.ConfigFolder) or "Aether"
+                pcall(function() if makefolder and (not isfolder or not isfolder(folder)) then makefolder(folder) end end)
+                local ext = url:match("%.(%w+)%??[^/]*$") or "png"
+                local path = folder .. "/logo_" .. HashStr(url) .. "." .. ext
+                local okFile = (type(isfile) == "function" and isfile(path))
+                if not okFile then
+                        local ok, body = pcall(function() return game:HttpGet(url) end)
+                        if not ok or type(body) ~= "string" or #body < 16 then
+                                local req = (syn and syn.request) or request or http_request or (http and http.request) or (fluxus and fluxus.request)
+                                if req then
+                                        local rok, res = pcall(req, { Url = url, Method = "GET" })
+                                        if rok and type(res) == "table" and type(res.Body) == "string" and #res.Body >= 16 then
+                                                body = res.Body
+                                                ok = true
+                                        end
+                                end
+                        end
+                        if ok and type(body) == "string" and #body >= 16 then
+                                okFile = pcall(writefile, path, body)
+                        end
+                end
+                if okFile then
+                        local aok, asset = pcall(getAsset, path)
+                        if aok and type(asset) == "string" and asset ~= "" then
+                                LogoAssetCache[url] = asset
+                                cb(asset)
+                                return
+                        end
+                end
+                cb(nil)
+        end)
+end
+
+local function MakeLogo(src, size, corner, props, fallbackIcon, fallbackText)
+        if src == false or src == nil or src == "" then
+                return Lib.Icon(fallbackIcon, size, "Accent", props, fallbackText)
+        end
+        local s = tostring(src)
+        local direct = nil
+        if type(src) == "number" or s:match("^%d+$") then
+                direct = "rbxassetid://" .. s
+        elseif s:find("^rbxassetid://") or s:find("^rbxthumb://") then
+                direct = s
+        end
+        local img = New("ImageLabel", Merge({
+                Size = UDim2.fromOffset(size, size),
+                BackgroundTransparency = 1,
+                ImageColor3 = Color3.new(1, 1, 1),
+                ScaleType = Enum.ScaleType.Fit,
+                Image = direct or "",
+        }, props))
+        if corner and corner > 0 then Corner(img, corner) end
+        if not direct and (s:find("^https?://")) then
+                local fb = Lib.Icon(fallbackIcon, math.min(size, 20), "Accent", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Parent = img }, fallbackText)
+                ResolveLogoUrl(s, function(asset)
+                        if asset and img and img.Parent then
+                                img.Image = asset
+                                if fb and fb.Parent then fb:Destroy() end
+                        end
+                end)
         end
         return img
 end
@@ -1058,9 +1135,14 @@ function Lib:CreateWindow(cfg)
         local brand = New("Frame", { Size = UDim2.new(1, 0, 0, 52), BackgroundTransparency = 1, Parent = side })
         local dragOpts = { Check = function() return not win.Locked end, OnMove = function() win.Dragged = true end, OnEnd = function() win:Clamp() end }
         self:MakeDraggable(brand, main, dragOpts)
-        win.Logo = Lib.Icon(cfg.Icon, 20, "Accent", { AnchorPoint = Vector2.new(0.5, 0.5), Position = win.Compact and UDim2.fromScale(0.5, 0.5) or UDim2.new(0, 24, 0.5, 0), Parent = brand }, tostring(cfg.Title):sub(1, 1):upper())
+        local logoSrc = (cfg.Logo ~= nil) and cfg.Logo or Lib.DefaultLogoUrl
+        local logoSize = tonumber(cfg.LogoSize) or 28
+        local logoCorner = tonumber(cfg.LogoCorner) or 6
+        local logoX = win.Compact and UDim2.fromScale(0.5, 0.5) or UDim2.new(0, 10 + logoSize / 2, 0.5, 0)
+        win.Logo = MakeLogo(logoSrc, logoSize, logoCorner, { AnchorPoint = Vector2.new(0.5, 0.5), Position = logoX, Parent = brand }, cfg.Icon, tostring(cfg.Title):sub(1, 1):upper())
         if not win.Compact then
-                win.BrandLabel = New("TextLabel", { Text = cfg.Title, Font = Lib.FontBold, TextSize = 15, Size = UDim2.new(1, -52, 1, 0), Position = UDim2.fromOffset(42, 0),
+                local textX = 10 + logoSize + 8
+                win.BrandLabel = New("TextLabel", { Text = cfg.Title, Font = Lib.FontBold, TextSize = 15, Size = UDim2.new(1, -(textX + 8), 1, 0), Position = UDim2.fromOffset(textX, 0),
                         TextXAlignment = LEFT, TextTruncate = Enum.TextTruncate.AtEnd, Parent = brand })
         end
         if win.Compact then Lib:AddTooltip(brand, cfg.Title) end
@@ -1438,7 +1520,8 @@ function Lib:CreateMobileButton()
                 BackgroundTransparency = 0, ZIndex = 20, Theme = { BackgroundColor3 = "Surface" }, Parent = self.Gui })
         Corner(btn, 12) Stroke(btn, "Accent", 1, 0.4)
         local win = self.MainWindow
-        Lib.Icon(win and win.Cfg.Icon or "menu", 22, "Accent", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), ZIndex = 21, Parent = btn })
+        local logoSrc = (win and win.Cfg.Logo ~= nil) and win.Cfg.Logo or Lib.DefaultLogoUrl
+        MakeLogo(logoSrc, 30, 8, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), ZIndex = 21, Parent = btn }, win and win.Cfg.Icon or "menu")
         self:MakeDraggable(btn, btn, { OnTap = function() Lib:ToggleVisible() end })
         self.MobileButton = btn
         return btn
