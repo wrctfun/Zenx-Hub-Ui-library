@@ -403,24 +403,61 @@ local function GetGuiParent()
         return LocalPlayer:WaitForChild("PlayerGui")
 end
 
+local GUI_TAG = "__ZenxAetherGui"
+
+local function DestroyOldGuis()
+        if getgenv then
+                local env = getgenv()
+                local keys = { "__AetherUI" }
+                if type(env.__AetherUI_LastKey) == "string" and env.__AetherUI_LastKey ~= "__AetherUI" then
+                        table.insert(keys, env.__AetherUI_LastKey)
+                end
+                for _, k in ipairs(keys) do
+                        local old = env[k]
+                        if type(old) == "table" and old.Unload and old ~= Lib then
+                                pcall(function() old:Unload() end)
+                        end
+                        if old ~= Lib then env[k] = nil end
+                end
+        end
+        if type(_G.__AetherUI) == "table" and _G.__AetherUI.Unload and _G.__AetherUI ~= Lib then
+                pcall(function() _G.__AetherUI:Unload() end)
+                _G.__AetherUI = nil
+        end
+        local parents = { GetGuiParent(), CoreGui }
+        pcall(function() local pg = LocalPlayer:FindFirstChild("PlayerGui") if pg then table.insert(parents, pg) end end)
+        local seen = {}
+        for _, p in ipairs(parents) do
+                if p and not seen[p] then
+                        seen[p] = true
+                        pcall(function()
+                                for _, child in ipairs(p:GetChildren()) do
+                                        if child:IsA("ScreenGui") and child:GetAttribute(GUI_TAG) then
+                                                child:Destroy()
+                                        end
+                                end
+                        end)
+                end
+        end
+end
+
 local function MakeGui(order)
         local c = {}
         for i = 1, 12 do c[i] = string.char(math.random(97, 122)) end
         local gui = Instance.new("ScreenGui")
         gui.Name, gui.ResetOnSpawn, gui.IgnoreGuiInset = table.concat(c), false, true
         gui.ZIndexBehavior, gui.DisplayOrder = Enum.ZIndexBehavior.Sibling, order
+        gui:SetAttribute(GUI_TAG, true)
         if syn and syn.protect_gui then pcall(syn.protect_gui, gui) end
         gui.Parent = GetGuiParent()
         return gui
 end
 
+DestroyOldGuis()
 Lib.Gui, Lib.Overlay = MakeGui(900), MakeGui(960)
 
-if getgenv then
-        local env = getgenv()
-        if type(env.__AetherUI) == "table" and env.__AetherUI.Unload and env.__AetherUI ~= Lib then pcall(function() env.__AetherUI:Unload() end) end
-        env.__AetherUI = Lib
-end
+if getgenv then getgenv().__AetherUI = Lib end
+_G.__AetherUI = Lib
 
 local function GetViewport()
         local s = Lib.Gui.AbsoluteSize
@@ -7410,6 +7447,7 @@ function Lib:Unload()
         pcall(function() self.Overlay:Destroy() end)
         pcall(function() if self.ProbeGui then self.ProbeGui:Destroy() end end)
         if getgenv and getgenv().__AetherUI == self then getgenv().__AetherUI = nil end
+        if _G.__AetherUI == self then _G.__AetherUI = nil end
 end
 
 -- Aether patch: no duplicate chats, channels API, bio
@@ -24891,13 +24929,20 @@ local Handle = setmetatable({ Unload = function() Lib:Unload() end }, { __metata
 pcall(function()
     local env = getgenv and getgenv()
     if env and env.__AetherUI == Lib then env.__AetherUI = Handle end
+    if _G.__AetherUI == Lib then _G.__AetherUI = Handle end
 end)
 
 P.Unload = Lib.Unload
 function Lib:Unload()
     pcall(function()
         local env = getgenv and getgenv()
-        if env and env.__AetherUI == Handle then env.__AetherUI = nil end
+        if env then
+            if env.__AetherUI == Handle then env.__AetherUI = nil end
+            if type(env.__AetherUI_LastKey) == "string" and env[env.__AetherUI_LastKey] == Handle then
+                env[env.__AetherUI_LastKey] = nil
+            end
+        end
+        if _G.__AetherUI == Handle then _G.__AetherUI = nil end
     end)
     pcall(function() if self._lrn81 then self._lrn81:Destroy() end end)
     return P.Unload(self)
@@ -25275,8 +25320,12 @@ function Lib:CreateWindow(cfg)
         local env = getgenv and getgenv()
         if env then
             env.__AetherUI = Handle
-            if type(cfg) == "table" and cfg.EnvKey then env[cfg.EnvKey] = Handle end
+            if type(cfg) == "table" and cfg.EnvKey then
+                env[cfg.EnvKey] = Handle
+                env.__AetherUI_LastKey = cfg.EnvKey
+            end
         end
+        _G.__AetherUI = Handle
     end)
     pcall(function() Lib:LoadPtrCal() end)
     pcall(function() Lib:_P81Learner() end)
